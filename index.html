@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Piano Tiles com Firebase</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
+        body { background-color: #121212; overflow: hidden; position: fixed; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; font-family: sans-serif; }
+        #game-container { position: relative; width: 100%; max-width: 450px; height: 100%; background: #1e1e1e; overflow: hidden; }
+        .line { position: absolute; top: 0; height: 100%; width: 1px; background: rgba(255, 255, 255, 0.1); z-index: 1; }
+        #line1 { left: 25%; } #line2 { left: 50%; } #line3 { left: 75%; }
+        .tile { position: absolute; width: 25%; background: linear-gradient(135deg, #2c3e50, #000000); border-radius: 4px; border: 1px solid #1e1e1e; transition: background 0.1s; z-index: 2; }
+        .tile.clicked { background: linear-gradient(135deg, #00ff87, #60efff) !important; opacity: 0.4; }
+        #score-board { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 2.5rem; font-weight: bold; z-index: 10; text-shadow: 2px 2px 5px rgba(0,0,0,0.5); }
+        
+        .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.93); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 20; color: white; text-align: center; padding: 20px; overflow-y: auto; }
+        #countdown { font-size: 5rem; font-weight: bold; color: #00ff87; display: none; position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); z-index: 15; }
+        
+        button { padding: 12px 35px; font-size: 1.1rem; border-radius: 30px; border: none; background: linear-gradient(45deg, #00ff87, #60efff); cursor: pointer; font-weight: bold; color: #121212; margin-top: 15px; }
+        button:disabled { background: #555; color: #888; cursor: not-allowed; }
+        
+        /* Estilos do Ranking */
+        .ranking-container { width: 90%; max-width: 320px; background: rgba(255,255,255,0.05); border-radius: 15px; padding: 15px; margin: 15px 0; border: 1px solid rgba(255,255,255,0.1); }
+        .ranking-title { font-size: 1.4rem; color: #60efff; margin-bottom: 10px; font-weight: bold; text-transform: uppercase; }
+        .ranking-list { list-style: none; text-align: left; max-height: 220px; overflow-y: auto; }
+        .ranking-item { display: flex; justify-content: space-between; padding: 5px 10px; font-size: 0.95rem; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .ranking-item:nth-child(1) { color: #ffd700; font-weight: bold; }
+        .ranking-item:nth-child(2) { color: #c0c0c0; font-weight: bold; }
+        .ranking-item:nth-child(3) { color: #cd7f32; font-weight: bold; }
+        
+        /* Input de Nome */
+        #name-input-container { display: none; margin: 15px 0; width: 80%; }
+        #player-name { padding: 10px 15px; width: 100%; border-radius: 20px; border: 1px solid #60efff; background: #222; color: #fff; text-align: center; font-size: 1rem; }
+    </style>
+
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+</head>
+<body>
+
+    <audio id="bg-music" src="musica.mp3" preload="auto"></audio>
+
+    <div id="game-container">
+        <div class="line" id="line1"></div><div class="line" id="line2"></div><div class="line" id="line3"></div>
+        <div id="score-board">0</div>
+        <div id="tiles-layer"></div>
+        <div id="countdown">3</div>
+        
+        <div id="start-screen" class="screen">
+            <h1 style="color: #00ff87; font-size: 2rem; margin-bottom: 5px;">Mestre do Piano</h1>
+            
+            <div class="ranking-container">
+                <div class="ranking-title">🏆 TOP 10 MUNDIAL</div>
+                <ul id="leaderboard-start" class="ranking-list">Carregando placar...</ul>
+            </div>
+
+            <button onclick="startCountdown()">JOGAR</button>
+        </div>
+        
+        <div id="game-over-screen" class="screen" style="display:none;">
+            <h1 style="color: #ff416c; font-size: 2.2rem;">Fim de Jogo!</h1>
+            <p id="final-score" style="font-size: 1.3rem; margin: 10px 0;"></p>
+            
+            <div id="name-input-container">
+                <p style="font-size: 0.9rem; color: #00ff87; margin-bottom: 8px;">🎉 NOVO RECORDE NO TOP 10!</p>
+                <input type="text" id="player-name" placeholder="Digite seu nome" maxlength="12">
+                <button id="save-btn" onclick="saveScore()" style="padding: 8px 20px; font-size: 1rem; margin-top: 10px;">ENVIAR PLACAR</button>
+            </div>
+
+            <div class="ranking-container" id="gameover-ranking-box">
+                <div class="ranking-title">🏆 TOP 10 MUNDIAL</div>
+                <ul id="leaderboard-over" class="ranking-list">Carregando placar...</ul>
+            </div>
+
+            <button id="restart-btn" onclick="startCountdown()">TENTAR DE NOVO</button>
+        </div>
+    </div>
+
+    <script>
+        // Configuração com as SUAS credenciais enviadas
+        const firebaseConfig = {
+            apiKey: "AIzaSyAm_PXl2_EMNxXbqFX-YMPtbQFQNHKc_qs",
+            authDomain: "piano-f3577.firebaseapp.com",
+            databaseURL: "https://piano-f3577-default-rtdb.firebaseio.com",
+            projectId: "piano-f3577",
+            storageBucket: "piano-f3577.firebasestorage.app",
+            messagingSenderId: "100814534975",
+            appId: "1:100814534975:web:e1afa8a695e1b35c83fb8a"
+        };
+
+        // Inicializa o Firebase
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+
+        let score = 0, isPlaying = false, speed = 4.5, tiles = [], tileHeight = window.innerHeight * 0.22;
+        let globalLeaderboard = []; // Armazena os dados vindos do Firebase
+
+        const container = document.getElementById('game-container'), 
+              tilesLayer = document.getElementById('tiles-layer'), 
+              scoreBoard = document.getElementById('score-board'), 
+              countdownEl = document.getElementById('countdown'),
+              bgMusic = document.getElementById('bg-music');
+
+        // Escuta o Banco de Dados em tempo real
+        database.ref('scores').orderByChild('score').limitToLast(10).on('value', (snapshot) => {
+            globalLeaderboard = [];
+            snapshot.forEach((childSnapshot) => {
+                globalLeaderboard.push(childSnapshot.val());
+            });
+            // O Firebase ordena do menor pro maior, então revertemos para o maior ficar no topo
+            globalLeaderboard.reverse();
+            updateLeaderboardDisplays();
+        });
+
+        function updateLeaderboardDisplays() {
+            const lists = [document.getElementById('leaderboard-start'), document.getElementById('leaderboard-over')];
+            
+            lists.forEach(list => {
+                list.innerHTML = '';
+                for (let i = 0; i < 10; i++) {
+                    const item = document.createElement('li');
+                    item.className = 'ranking-item';
+                    
+                    if (globalLeaderboard[i]) {
+                        item.innerHTML = `<span>${i + 1}º. ${globalLeaderboard[i].name}</span> <span>${globalLeaderboard[i].score} pts</span>`;
+                    } else {
+                        item.innerHTML = `<span>${i + 1}º. ---</span> <span>0 pts</span>`;
+                    }
+                    list.appendChild(item);
+                }
+            });
+        }
+
+        function startCountdown() {
+            document.getElementById('start-screen').style.display = 'none';
+            document.getElementById('game-over-screen').style.display = 'none';
+            document.getElementById('name-input-container').style.display = 'none';
+            document.getElementById('restart-btn').style.display = 'inline-block';
+            tilesLayer.innerHTML = '';
+            countdownEl.style.display = 'block';
+            
+            bgMusic.play().then(() => { bgMusic.pause(); bgMusic.currentTime = 0; }).catch(e => {});
+
+            let count = 3;
+            countdownEl.innerText = count;
+            
+            const timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    countdownEl.innerText = count;
+                } else {
+                    clearInterval(timer);
+                    countdownEl.style.display = 'none';
+                    initGame();
+                }
+            }, 700);
+        }
+
+        function initGame() {
+            score = 0; speed = 4.5; tiles = [];
+            scoreBoard.innerText = '0'; isPlaying = true;
+            
+            bgMusic.currentTime = 0;
+            bgMusic.play().catch(err => console.log(err));
+            
+            createTile(-tileHeight);
+            gameLoop();
+        }
+
+        function createTile(yPosition) {
+            const track = Math.floor(Math.random() * 4);
+            const tile = document.createElement('div');
+            tile.className = 'tile';
+            tile.style.left = (track * 25) + '%';
+            tile.style.top = yPosition + 'px';
+            tile.style.height = tileHeight + 'px';
+            tile.dataset.clicked = 'false';
+
+            const handleTouch = (e) => {
+                e.preventDefault(); e.stopPropagation();
+                if (!isPlaying || tile.dataset.clicked === 'true') return;
+                
+                const unclicked = tiles.filter(t => t.dataset.clicked === 'false');
+                const lowestTile = unclicked.sort((a,b) => parseFloat(b.style.top) - parseFloat(a.style.top))[0];
+
+                if (tile === lowestTile) {
+                    tile.dataset.clicked = 'true';
+                    tile.classList.add('clicked');
+                    score++; 
+                    scoreBoard.innerText = score;
+                    
+                    if (score % 7 === 0) speed += 0.4; 
+                } else {
+                    gameOver();
+                }
+            };
+
+            tile.addEventListener('touchstart', handleTouch);
+            tile.addEventListener('mousedown', handleTouch);
+            
+            tilesLayer.appendChild(tile);
+            tiles.push(tile);
+        }
+
+        function gameLoop() {
+            if (!isPlaying) return;
+
+            for (let i = tiles.length - 1; i >= 0; i--) {
+                let top = parseFloat(tiles[i].style.top) + speed;
+                tiles[i].style.top = top + 'px';
+
+                if (top > window.innerHeight) {
+                    if (tiles[i].dataset.clicked === 'false') {
+                        gameOver();
+                        return;
+                    }
+                    tiles[i].remove(); 
+                    tiles.splice(i, 1);
+                }
+            }
+
+            if (tiles.length > 0) {
+                const highestTile = tiles[tiles.length - 1];
+                const highestTop = parseFloat(highestTile.style.top);
+                
+                if (highestTop >= -tileHeight + speed) { 
+                    createTile(highestTop - tileHeight);
+                }
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        container.addEventListener('mousedown', (e) => {
+            if (isPlaying && (e.target === container || e.target.classList.contains('line'))) gameOver();
+        });
+        container.addEventListener('touchstart', (e) => {
+            if (isPlaying && (e.target === container || e.target.classList.contains('line'))) gameOver();
+        });
+
+        function gameOver() {
+            isPlaying = false;
+            bgMusic.pause();
+            
+            document.getElementById('final-score').innerText = `Você fez ${score} pontos!`;
+            
+            // Verifica se a pontuação entra no TOP 10 global
+            if (score > 0 && (globalLeaderboard.length < 10 || score > globalLeaderboard[globalLeaderboard.length - 1].score)) {
+                document.getElementById('name-input-container').style.display = 'block';
+                document.getElementById('restart-btn').style.display = 'none'; 
+                document.getElementById('player-name').value = '';
+                document.getElementById('save-btn').disabled = false;
+            }
+
+            document.getElementById('game-over-screen').style.display = 'flex';
+        }
+
+        function saveScore() {
+            let name = document.getElementById('player-name').value.trim();
+            if (name === '') name = 'Anônimo';
+
+            document.getElementById('save-btn').disabled = true;
+
+            // Salva diretamente na coleção 'scores' do seu Firebase Realtime Database
+            database.ref('scores').push({
+                name: name,
+                score: score,
+                timestamp: Date.now()
+            }).then(() => {
+                document.getElementById('name-input-container').style.display = 'none';
+                document.getElementById('restart-btn').style.display = 'inline-block';
+            }).catch((error) => {
+                alert("Erro ao salvar: " + error.message);
+                document.getElementById('save-btn').disabled = false;
+            });
+        }
+    </script>
+</body>
+</html>
